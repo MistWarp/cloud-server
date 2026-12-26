@@ -1,5 +1,5 @@
 use crate::frame::Frame;
-use crate::limits::{Allowance, Place, rest};
+use crate::limits::{Allowance, Place};
 use crate::protocol::{self, GENERIC, Request, TRY_AGAIN};
 use crate::room::{About, Client, Flush, Room, Written};
 use crate::server::Shared;
@@ -10,10 +10,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{OwnedSemaphorePermit, watch};
 use tokio::task::yield_now;
-use tokio::time::{Instant, interval_at, sleep_until, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout};
 
 const EXPLAIN_LIMIT: Duration = Duration::from_secs(2);
-const LONGEST_READ_WAIT: Duration = Duration::from_secs(20);
 const LINES_IN_A_ROW: usize = 64;
 const LONGEST_JOIN_WAIT: Duration = Duration::from_secs(10);
 const SMALL_FRAME: usize = 16 * 1024;
@@ -52,6 +51,7 @@ struct Connection {
     visitor: Visitor,
     place: Arc<Place>,
     joined: Option<Joined>,
+    stopping: watch::Receiver<bool>,
 }
 
 struct Counted(Arc<Shared>);
@@ -91,7 +91,8 @@ pub async fn serve(shared: Arc<Shared>, mut socket: Socket, visitor: Visitor, pe
     }
     shared.metrics.clients.add(1);
     let _counted = Counted(shared.clone());
-    let mut connection = Connection { shared, socket, visitor, place: permits.place.clone(), joined: None };
+    let stopping = shared.stopping.subscribe();
+    let mut connection = Connection { shared, socket, visitor, place: permits.place.clone(), joined: None, stopping };
     let Err(end) = connection.run().await;
     connection.joined = None;
     match end {
@@ -111,9 +112,9 @@ impl Connection {
         let config = &shared.config;
         let mut messages = Allowance::new(config.messages_per_second, config.message_burst);
         let mut bytes = Allowance::new(config.bytes_per_second, config.byte_burst);
-        let mut stopping = shared.stopping.subscribe();
         let first = Instant::now() + config.ping_interval;
         let mut pinger = interval_at(first, config.ping_interval);
+        pinger.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut waiting_for: Option<[u8; 8]> = None;
         let mut paused: Option<Instant> = None;
         loop {
@@ -171,7 +172,7 @@ impl Connection {
                         }
                     }
                 }
-                () = stopped(&mut stopping) => return Err(End::Failed(protocol::RESTARTING)),
+                () = stopped(&mut self.stopping) => return Err(End::Failed(protocol::RESTARTING)),
             }
         }
     }
@@ -192,24 +193,28 @@ impl Connection {
         if text.len() > SMALL_FRAME && !hold.grow(text.len()) {
             return Err(TRY_AGAIN.into());
         }
-        let lines = text.bytes().filter(|byte| *byte == b'\n').count() + 1;
-        rest(self.place.wait_to_read(lines, text.len()).min(LONGEST_READ_WAIT)).await;
+        let wait = self.place.wait_to_read(lines(text).count(), text.len());
+        self.waited(wait).await;
         if let Some(fields) = protocol::parse_fields(text) {
             self.handle(protocol::interpret(&fields)?).await?;
             self.shared.metrics.messages.one();
             return Ok(1);
         }
-        let mut lines = 0usize;
-        for line in text.split('\n').filter(|line| !line.trim_ascii().is_empty()) {
+        let mut handled = 0usize;
+        for line in lines(text) {
             let request = protocol::interpret(&protocol::parse_fields(line).ok_or(GENERIC)?)?;
             self.handle(request).await?;
-            lines += 1;
-            if lines.is_multiple_of(LINES_IN_A_ROW) {
+            handled += 1;
+            if handled.is_multiple_of(LINES_IN_A_ROW) {
                 yield_now().await;
             }
         }
-        self.shared.metrics.messages.add(lines);
-        if lines == 0 { Err(GENERIC.into()) } else { Ok(lines) }
+        self.shared.metrics.messages.add(handled);
+        if handled == 0 { Err(GENERIC.into()) } else { Ok(handled) }
+    }
+
+    async fn waited(&mut self, wait: Duration) -> bool {
+        wait.is_zero() || timeout(wait, stopped(&mut self.stopping)).await.is_err()
     }
 
     async fn handle(&mut self, request: Request) -> Result<(), End> {
@@ -290,7 +295,9 @@ impl Connection {
                         }
                         return Err(TRY_AGAIN.into());
                     }
-                    rest(wait).await;
+                    if !self.waited(wait).await {
+                        return Err(protocol::RESTARTING.into());
+                    }
                 }
                 self.send(frame, !is_joining).await?;
             }
@@ -326,6 +333,10 @@ impl Connection {
             }
         }
     }
+}
+
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n').filter(|line| !line.trim_ascii().is_empty())
 }
 
 async fn next_event(joined: &mut Option<Joined>) -> Result<Flush, u16> {

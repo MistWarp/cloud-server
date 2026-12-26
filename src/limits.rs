@@ -14,6 +14,7 @@ const JOIN_BYTES_PER_SECOND: f64 = 512.0 * 1024.0;
 const JOIN_BYTE_BURST: f64 = 16.0 * 1024.0 * 1024.0;
 const LINES_PER_SECOND: f64 = 10_000.0;
 const BYTES_PER_SECOND: f64 = 4.0 * 1024.0 * 1024.0;
+pub const LONGEST_READ_WAIT: Duration = Duration::from_secs(20);
 const SLOWEST: f64 = 1.0 / 16.0;
 const ALL_JOINS_BYTES_PER_SECOND: f64 = 1024.0 * 1024.0;
 
@@ -183,7 +184,10 @@ impl Place {
     }
 
     pub fn wait_to_read(&self, lines: usize, bytes: usize) -> Duration {
-        self.wide(|entry| entry.lines.spend(lines).max(entry.bytes.spend(bytes)))
+        self.wide(|entry| {
+            let wait = entry.lines.spend_within(lines, LONGEST_READ_WAIT);
+            wait.max(entry.bytes.spend_within(bytes, LONGEST_READ_WAIT))
+        })
     }
 
     pub fn wait_to_catch_up(&self, bytes: usize) -> Duration {
@@ -311,6 +315,12 @@ impl Allowance {
         self.left = (self.left + elapsed * self.rate).min(self.burst) - amount as f64;
         Duration::from_secs_f64((-self.left / self.rate).max(0.0))
     }
+
+    pub fn spend_within(&mut self, amount: usize, longest: Duration) -> Duration {
+        let wait = self.spend(amount);
+        self.left = self.left.max(-self.rate * longest.as_secs_f64());
+        wait.min(longest)
+    }
 }
 
 pub struct Uplink {
@@ -410,6 +420,21 @@ mod tests {
         assert!(place.wait_to_catch_up(1 << 20) > Duration::from_millis(1900));
         addresses.forget_idle();
         assert_eq!(addresses.known(), 1);
+    }
+
+    #[test]
+    fn a_flood_never_slows_its_neighbours_for_longer_than_the_longest_wait() {
+        let addresses = Arc::new(Addresses::default());
+        let place = addresses.enter(address("192.0.2.1"), 10, 10).unwrap();
+        for _ in 0..100 {
+            assert!(place.wait_to_read(1_000_000, 1_000_000) <= LONGEST_READ_WAIT);
+        }
+        let mut entries = locked(&addresses.entries);
+        let entry = entries.networks.values_mut().next().unwrap();
+        for allowance in [&mut entry.lines, &mut entry.bytes] {
+            allowance.at -= LONGEST_READ_WAIT + Duration::from_secs(1);
+            assert_eq!(allowance.spend(1), Duration::ZERO);
+        }
     }
 
     #[test]
