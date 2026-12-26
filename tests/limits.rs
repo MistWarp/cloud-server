@@ -273,3 +273,54 @@ async fn cheap_lines_from_one_address_do_not_slow_others() {
     assert!(server.shared().metrics.messages.get() < 400_000, "{}", server.shared().metrics.messages.get());
     greedy.iter().for_each(tokio::task::JoinHandle::abort);
 }
+
+fn many_lines(line: &str) -> String {
+    format!("{line}\n").repeat(990_000 / (line.len() + 1))
+}
+
+#[tokio::test]
+async fn blank_lines_do_not_slow_an_address() {
+    let server = Server::start(config()).await.unwrap();
+    let mut flood = Client::join(server.address, "ab", "p1").await;
+    for _ in 0..2 {
+        flood.say(&format!("{{\"method\":\"delete\"}}{}", "\n".repeat(990_000))).await;
+    }
+    let shared = server.shared();
+    eventually("both are read", || shared.metrics.messages.get() == 3).await;
+    let mut neighbour = Client::join(server.address, "cd", "p2").await;
+    neighbour.set("score", "1").await;
+    tokio::time::timeout(SOON, async {
+        while value_of(&server, "p2", "score").is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a neighbour is not slowed");
+}
+
+#[tokio::test]
+async fn a_restart_keeps_a_change_that_was_waiting_its_turn() {
+    let folder = Folder::new();
+    let server = Server::start(Config { data: Some(folder.path().into()), ..config() }).await.unwrap();
+    let mut player = Client::join(server.address, "ab", "p1").await;
+    player.set("score", "1").await;
+    eventually("joined", || value_of(&server, "p1", "score").is_some()).await;
+    let mut floods = Vec::new();
+    for _ in 0..4 {
+        let mut flood = Client::join(server.address, "cd", "p2").await;
+        flood.say(&many_lines(r#"{"method":"delete"}"#)).await;
+        floods.push(flood);
+    }
+    let received = || server.shared().metrics.received_bytes.get();
+    eventually("the floods are read", || received() > 3_900_000).await;
+    let before = received();
+    player.set("score", "2").await;
+    eventually("the change is read", || received() > before).await;
+    assert_eq!(value_of(&server, "p1", "score").as_deref(), Some("1"), "the change is waiting");
+    let started = std::time::Instant::now();
+    server.stop().await;
+    assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+    assert_eq!(player.closed_with().await, 1012);
+    let saved = std::fs::read_to_string(folder.path().join("p1.room")).unwrap();
+    assert!(saved.contains(r#""value":"2""#), "{saved}");
+}

@@ -389,8 +389,9 @@ impl Room {
         self.state().save_after = Some(Instant::now() + wait);
     }
 
-    pub fn give_up_saving(&self) {
-        self.state().given_up = true;
+    pub fn give_up_saving(&self, sequence: u64) {
+        let mut state = self.state();
+        state.given_up = state.sequence == sequence;
     }
 
     pub fn can_forget(&self, idle: Duration) -> bool {
@@ -507,6 +508,18 @@ mod tests {
 
     fn joined(frames: &[Arc<Frame>]) -> String {
         frames.iter().map(|frame| frame.text()).collect::<Vec<_>>().join("|")
+    }
+
+    #[test]
+    fn a_refused_save_does_not_cancel_a_newer_change() {
+        let (room, player) = (room(), client(1));
+        write(&room, &player, "☁ a", "2");
+        let (refused, _) = room.snapshot().unwrap();
+        write(&room, &player, "☁ a", "3");
+        room.give_up_saving(refused);
+        assert!(room.save_due(Duration::ZERO, Duration::ZERO));
+        room.give_up_saving(room.snapshot().unwrap().0);
+        assert!(!room.save_due(Duration::ZERO, Duration::ZERO));
     }
 
     #[test]

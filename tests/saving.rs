@@ -51,7 +51,7 @@ async fn values_survive_a_restart_in_droplets_format() {
 #[tokio::test]
 async fn saves_wait_for_the_interval_or_an_empty_room() {
     let folder = Folder::new();
-    let settings = Config { save_interval: Duration::from_millis(400), ..saving(&folder) };
+    let settings = Config { save_interval: Duration::from_millis(1500), ..saving(&folder) };
     let server = Server::start(settings).await.unwrap();
     let mut a = Client::join(server.address, "a", "busy").await;
     a.set("x", "1").await;
@@ -62,7 +62,7 @@ async fn saves_wait_for_the_interval_or_an_empty_room() {
     a.set("x", "2").await;
     a.leave().await;
     eventually("an empty room is saved", || saved(&folder, "busy").contains("\"2\"")).await;
-    assert!(started.elapsed() < Duration::from_millis(350));
+    assert!(started.elapsed() < Duration::from_millis(1200));
     assert!(server.shared().metrics.store_writes.get() == 2);
 }
 

@@ -278,7 +278,7 @@ impl Shared {
                 self.log.warn(|| "the limit on saved projects is reached, so some projects are not saved".into());
             }
             self.metrics.store_full.one();
-            return room.give_up_saving();
+            return room.give_up_saving(sequence);
         }
         match store.write(&room.id, text.as_bytes()) {
             Ok(()) => {
