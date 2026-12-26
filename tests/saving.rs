@@ -63,7 +63,7 @@ async fn saves_wait_for_the_interval_or_an_empty_room() {
     a.leave().await;
     eventually("an empty room is saved", || saved(&folder, "busy").contains("\"2\"")).await;
     assert!(started.elapsed() < Duration::from_millis(1200));
-    assert!(server.shared().metrics.store_writes.get() == 2);
+    eventually("both saves are counted", || server.shared().metrics.store_writes.get() == 2).await;
 }
 
 #[tokio::test]

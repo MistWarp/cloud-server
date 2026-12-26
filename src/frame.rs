@@ -9,9 +9,11 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 const WORTH_PACKING: usize = 256;
-const WORTH_SHARING: usize = 512;
+const WORTH_SHARING: usize = 4096;
+const WINDOW: usize = 32 * 1024;
 const WORTH_COUNTING_DIGITS: usize = 1000;
 const REPEATING: u8 = 3;
+const ALIKE: u8 = 2;
 const MIXED: u8 = 1;
 const TAIL: [u8; 4] = [0, 0, 0xff, 0xff];
 const NEWLINE_BETWEEN_PARTS: [u8; 5] = [1, 0, 0xfe, 0xff, b'\n'];
@@ -35,30 +37,43 @@ fn pack(text: &[u8], level: u8) -> Option<Vec<u8>> {
 pub struct Line {
     text: String,
     start: usize,
+    noise: OnceLock<bool>,
     packed: Mutex<Weak<Vec<u8>>>,
 }
 
 impl Line {
     pub fn new(name: &str, value: &str) -> Arc<Self> {
         let start = format!("{{\"method\":\"set\",\"name\":{},\"value\":", quoted(name));
-        Arc::new(Self { text: [&start, value, "}"].concat(), start: start.len(), packed: Mutex::default() })
+        Arc::new(Self {
+            text: [&start, value, "}"].concat(),
+            start: start.len(),
+            noise: OnceLock::new(),
+            packed: Mutex::default(),
+        })
     }
 
     pub fn value(&self) -> &str {
         &self.text[self.start..self.text.len() - 1]
     }
 
+    fn digits(&self) -> &[u8] {
+        let quoted = self.value().strip_prefix('"').and_then(|value| value.strip_suffix('"'));
+        quoted.unwrap_or_default().as_bytes()
+    }
+
+    fn is_noise(&self) -> bool {
+        let digits = self.digits();
+        *self.noise.get_or_init(|| digits.len() >= WORTH_COUNTING_DIGITS && !digits::repeats_itself(digits))
+    }
+
     fn pack(&self) -> Option<Vec<u8>> {
         let text = self.text.as_bytes();
-        let digits =
-            self.value().strip_prefix('"').and_then(|value| value.strip_suffix('"')).unwrap_or_default().as_bytes();
-        let packed = if digits.len() >= WORTH_COUNTING_DIGITS && !digits::repeats_itself(digits) {
+        let digits = self.digits();
+        let counted = self.is_noise().then(|| {
             let (before, rest) = text.split_at(text.len() - 2 - digits.len());
             digits::pack(before, digits, &rest[digits.len()..])
-        } else {
-            None
-        };
-        packed.or_else(|| pack(text, REPEATING))
+        });
+        counted.flatten().or_else(|| pack(text, REPEATING))
     }
 
     fn packed(&self) -> Option<Arc<Vec<u8>>> {
@@ -87,10 +102,15 @@ pub struct Packed {
 
 impl Packed {
     fn new(lines: &[Arc<Line>]) -> Option<Self> {
-        let is_large = |line: &Line| line.len() >= WORTH_SHARING;
+        let are_alike = noise_repeats(lines);
+        let level = if are_alike { ALIKE } else { MIXED };
+        let is_large = |line: &Line| {
+            if line.is_noise() { !are_alike || line.len() >= WINDOW } else { line.len() >= WORTH_SHARING }
+        };
         let parts = lines.chunk_by(|first, second| !is_large(first) && !is_large(second)).map(|group| match group {
             [line] if is_large(line) => line.packed(),
-            _ => pack(joined(group).as_bytes(), MIXED).map(Arc::new),
+            [line] if line.len() < WORTH_PACKING => Some(Arc::new(digits::stored(line.as_bytes()))),
+            _ => pack(joined(group).as_bytes(), level).map(Arc::new),
         });
         let parts = parts.collect::<Option<Vec<_>>>()?;
         let length = length(parts.iter().map(|part| part.len()), NEWLINE_BETWEEN_PARTS.len());
@@ -104,6 +124,15 @@ impl Packed {
     pub fn pieces(&self) -> impl Iterator<Item = &[u8]> {
         separated(self.parts.iter().map(|part| &part[..]), &NEWLINE_BETWEEN_PARTS)
     }
+}
+
+fn noise_repeats(lines: &[Arc<Line>]) -> bool {
+    let noise: Vec<_> = lines.iter().filter(|line| line.is_noise()).map(|line| line.digits()).collect();
+    let share = digits::SAMPLE / noise.len().max(1);
+    noise.len() > 1
+        && digits::repeats_itself(
+            &noise.iter().map(|digits| &digits[..share.min(digits.len())]).collect::<Vec<_>>().concat(),
+        )
 }
 
 fn joined(lines: &[Arc<Line>]) -> String {
@@ -242,6 +271,15 @@ mod tests {
         let size = |repeating| check(vec![Line::new("☁ a", &format!("\"{}\"", digits(10_000, repeating)))]);
         assert!(size(false) < 4_600);
         assert!(size(true) < 400);
+    }
+
+    #[test]
+    fn values_that_are_alike_are_packed_together() {
+        let noise = digits(2_000, false);
+        let line = |at: usize| Line::new(&format!("☁ {at}"), &format!("\"{at}{noise}\""));
+        assert!(check((0..40).map(line).collect()) < 6_000);
+        let sparse = |at: usize| Line::new(&format!("☁ {at}"), &format!("\"{}\"", "0".repeat(520)));
+        assert!(check((0..100).map(sparse).collect()) < 1_500);
     }
 
     #[test]

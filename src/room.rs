@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{Notify, watch};
 
-const VARIABLE_OVERHEAD: usize = 160;
+const VARIABLE_OVERHEAD: usize = 224;
 const ROOM_OVERHEAD: usize = 1024;
 
 pub struct Client {

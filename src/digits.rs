@@ -1,4 +1,4 @@
-const SAMPLE: usize = 2048;
+pub const SAMPLE: usize = 2048;
 const WINDOW: usize = 6;
 const SLOTS: usize = 4096;
 const END: usize = 13;
@@ -109,6 +109,14 @@ fn put_stored(bits: &mut Bits, text: &[u8]) {
         bits.out.extend((!length).to_le_bytes());
         bits.out.extend(part);
     }
+}
+
+pub fn stored(text: &[u8]) -> Vec<u8> {
+    let mut bits = Bits { out: Vec::with_capacity(text.len() + 8), pending: 0, count: 0 };
+    put_stored(&mut bits, text);
+    bits.put(0, 3);
+    bits.align();
+    bits.out
 }
 
 pub fn pack(before: &[u8], digits: &[u8], after: &[u8]) -> Option<Vec<u8>> {
