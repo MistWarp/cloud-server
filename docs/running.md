@@ -59,6 +59,12 @@ Each project is one text file in `DATA_DIRECTORY`, in the same format as Droplet
 
 A backup is a copy of the folder. It is safe to copy while the server runs.
 
+If the disk takes snapshots of itself, keep the data folder and the backups out of them. Otherwise deleted values live on for as long as the snapshots do. On btrfs, give each folder its own subvolume, since a snapshot leaves those out. Keep few snapshots of the rest too: the MistWarp server keeps 10 hourly and 10 daily ones, and none older. If the disk is ever restored from a snapshot, both folders come back empty and have to be moved over from the old copy.
+
+## The address is permanent
+
+`wss://cloud.mistwarp.org` has to keep working for good. Packaged projects carry it inside them, they can be hosted anywhere, and nobody can update a copy that is already out. So if the server moves, take the name with it, and keep the messages, project IDs and close codes that today's players understand.
+
 ## Install, update and roll back
 
 [deploy/cloud-server.service](../deploy/cloud-server.service) is an example for systemd.
