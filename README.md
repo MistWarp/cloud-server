@@ -4,6 +4,8 @@ Keeps the ☁ variables of a project in sync between everyone playing it, and re
 
 This is a Rust port of [Droplet](https://github.com/TurboWarp/cloud-variables), the cloud variable server by Thomas Weber and TurboWarp, from commit `4b7ec0c740caf2d08eaaf465d9b4337cee8ff2d4`. The design, admin page, message format and file format are theirs. It speaks the same protocol, so players and libraries made for TurboWarp's server work with it. [What is different](docs/differences.md).
 
+Its home page shows how many people are playing right now, with live totals for the whole server and nothing about any one project or player.
+
 ## Run it
 
 ```sh

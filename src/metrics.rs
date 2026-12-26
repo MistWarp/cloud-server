@@ -45,6 +45,7 @@ pub struct Metrics {
     pub slow_clients: Counter,
     pub throttled: Counter,
     pub messages: Counter,
+    pub updates: Counter,
     pub ignored_values: Counter,
     pub evicted: Counter,
     pub received_bytes: Counter,
@@ -152,6 +153,7 @@ pub fn render(shared: &Shared) -> String {
         ],
     );
     page.counter("cloud_messages_total", "Messages received", metrics.messages.get());
+    page.counter("cloud_updates_total", "Values changed by players", metrics.updates.get());
     page.counter("cloud_throttled_total", "Times a client was read more slowly", metrics.throttled.get());
     page.counter("cloud_ignored_values_total", "Values ignored", metrics.ignored_values.get());
     page.counter("cloud_evicted_variables_total", "Variables dropped from a full project", metrics.evicted.get());

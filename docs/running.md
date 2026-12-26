@@ -43,6 +43,16 @@ As in Droplet, a project has at most 128 variables and 256 players, a value has 
 
 When the server is full it answers the connection with 503, and with 429 when one address has too many. Players try again later in both cases.
 
+## Public pages
+
+| Path | Shows |
+| --- | --- |
+| `/` | The home page, with live totals and the last 24 hours |
+| `/api/activity` | The totals behind it: players, projects being played, saved projects, updates, uptime, updates in each of the last 60 seconds, and the most players and the updates in every 5 minutes of the last day. Worked out at most once a second |
+| `/api/stats` | `concurrents`, the same as Droplet |
+
+They are totals for the whole server since it started, and hold no project, username, variable, value or address. The history is a fixed size and is not saved. At most 64 pages are answered at once, apart from the places kept for players.
+
 ## Saved values
 
 Each project is one text file in `DATA_DIRECTORY`, in the same format as Droplet, so either server can open the other's folder. A file is written in full next to the old one and then swapped in, so a crash or a full disk leaves the last good copy. After a crash, up to `SAVE_SECONDS` and one more second of changes are lost. After a normal restart nothing is. A damaged file is kept as `.bad`, and whatever can still be read is used.

@@ -377,3 +377,49 @@ async fn the_public_page_shows_only_a_count() {
         assert!(metrics.contains(wanted), "{wanted}: {metrics}");
     }
 }
+
+#[tokio::test]
+async fn activity_is_totals_worked_out_once_a_second() {
+    let server = Server::start(config()).await.unwrap();
+    let mut a = Client::join(server.address, "secret-name", "secret-project").await;
+    let mut b = Client::join(server.address, "b", "secret-project").await;
+    a.say(&set_line("secret-variable", "31415")).await;
+    b.hear(&[set_line("secret-variable", "31415")]).await;
+    let (status, first) = get(server.address, "/api/activity").await;
+    assert_eq!(status, 200);
+    for wanted in [r#""players":2"#, r#""projects":1"#, r#""updates":1"#, r#""saved":null"#, "max-age=2"] {
+        assert!(first.contains(wanted), "{wanted}: {first}");
+    }
+    assert!(!first.contains("secret") && !first.contains("31415"), "{first}");
+    a.leave().await;
+    assert!(get(server.address, "/api/activity").await.1.contains(r#""players":2"#));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert!(get(server.address, "/api/activity").await.1.contains(r#""players":1"#));
+}
+
+#[tokio::test]
+async fn the_home_page_allows_only_its_own_script() {
+    let server = Server::start(config()).await.unwrap();
+    let (_, page) = get(server.address, "/").await;
+    let policy = page.lines().find(|line| line.starts_with("content-security-policy: ")).unwrap();
+    assert!(policy.contains("default-src 'none'; script-src 'sha256-") && !policy.contains("unsafe"), "{policy}");
+}
+
+#[tokio::test]
+async fn reading_pages_never_takes_a_place_from_players() {
+    let settings = Config { max_connections: 1, ..config() };
+    let server = Server::start(settings).await.unwrap();
+    let mut readers = Vec::new();
+    for _ in 0..200 {
+        let mut reader = TcpStream::connect(server.address).await.unwrap();
+        reader.write_all(b"GET /api/activity HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap();
+        readers.push(reader);
+    }
+    let mut player = Client::join(server.address, "player", "1").await;
+    player.set("a", "1").await;
+    for mut reader in readers {
+        let mut heard = String::new();
+        tokio::time::timeout(SOON, reader.read_to_string(&mut heard)).await.unwrap().unwrap();
+        assert!(heard.contains("connection: close"), "{heard}");
+    }
+}
