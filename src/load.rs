@@ -20,6 +20,32 @@ struct Plan {
     seconds: u64,
     settle: u64,
     deflate: bool,
+    data: String,
+    joins: usize,
+}
+
+const PROSE: &[u8] = b"the quick brown fox jumps over the lazy dog while player one saves a score and builds another wall near the river ";
+
+fn digits(data: &str, count: usize, random: &mut u64) -> String {
+    let mut next = || {
+        *random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (*random >> 33) as usize
+    };
+    let mut out = String::with_capacity(count + 8);
+    while out.len() < count {
+        match data {
+            "text" => {
+                let start = next() % PROSE.len();
+                for letter in PROSE[start..].iter().take(4 + next() % 9) {
+                    out.push_str(&format!("{:02}", (*letter as usize) % 97 + 1));
+                }
+            }
+            "repeat" => out.push_str(if next().is_multiple_of(50) { "17" } else { "00" }),
+            _ => out.push(char::from(b'0' + (next() % 10) as u8)),
+        }
+    }
+    out.truncate(count);
+    out
 }
 
 #[derive(Default)]
@@ -89,9 +115,10 @@ async fn connect(plan: &Plan) -> std::io::Result<(BufReader<OwnedReadHalf>, Owne
     let mut stream = TcpStream::connect(&plan.address).await?;
     stream.set_nodelay(true)?;
     let extension = if plan.deflate { "Sec-WebSocket-Extensions: permessage-deflate\r\n" } else { "" };
+    let from = stream.local_addr()?.port().to_be_bytes();
     let request = format!(
-        "GET / HTTP/1.1\r\nHost: {}\r\nUser-Agent: cloud-load\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{extension}\r\n",
-        plan.address
+        "GET / HTTP/1.1\r\nHost: {}\r\nUser-Agent: cloud-load\r\nX-Forwarded-For: 10.7.{}.{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{extension}\r\n",
+        plan.address, from[0], from[1]
     );
     stream.write_all(request.as_bytes()).await?;
     let mut head = Vec::new();
@@ -161,11 +188,7 @@ async fn player(plan: Arc<Plan>, totals: Arc<Totals>, room: usize, seat: usize, 
                 }
             }
             _ = tick.tick(), if plan.rate > 0.0 || seat == 0 => {
-                let digit = |_| {
-                    random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-                    char::from(b'0' + ((random >> 33) % 10) as u8)
-                };
-                let padding: String = (12..plan.digits).map(digit).collect();
+                let padding = digits(&plan.data, plan.digits.saturating_sub(12), &mut random);
                 let now = began.elapsed().as_micros() as u64;
                 let text = format!(
                     "{{\"method\":\"set\",\"user\":\"load{seat}\",\"project_id\":\"load-{room}\",\"name\":\"☁ v{name}\",\"value\":\"1{now:011}{padding}\"}}\n"
@@ -181,6 +204,19 @@ async fn player(plan: Arc<Plan>, totals: Arc<Totals>, room: usize, seat: usize, 
             () = sleep_until(end.into()) => return,
         }
     }
+}
+
+async fn time_to_join(plan: &Plan) -> f64 {
+    let began = Instant::now();
+    let Ok((mut reader, mut writer)) = connect(plan).await else { return f64::NAN };
+    let _ = write_frame(&mut writer, 1, br#"{"method":"handshake","user":"late","project_id":"load-0"}"#).await;
+    let mut lines = 0;
+    while lines < plan.variables {
+        let Ok(frame) = read_frame(&mut reader).await else { return f64::NAN };
+        let text = if frame.deflated { inflate(&frame.payload) } else { frame.payload };
+        lines += if frame.opcode == 1 { text.split(|byte| *byte == b'\n').count() } else { 0 };
+    }
+    began.elapsed().as_secs_f64() * 1000.0
 }
 
 fn usage(pid: u32) -> (f64, u64) {
@@ -213,6 +249,8 @@ fn plan() -> Option<Plan> {
         seconds: number("seconds", 15.0)? as u64,
         settle: number("settle", 5.0)? as u64,
         deflate: options.get("deflate").is_some_and(|text| text == "true"),
+        data: options.get("data").cloned().unwrap_or_default(),
+        joins: number("joins", 0.0)? as usize,
     })
 }
 
@@ -220,7 +258,7 @@ fn plan() -> Option<Plan> {
 async fn main() -> ExitCode {
     let Some(plan) = plan() else {
         eprintln!(
-            "usage: cloud-load address=127.0.0.1:9080 [pid= rooms= players= rate= variables= digits= seconds= settle= deflate=true]"
+            "usage: cloud-load address=127.0.0.1:9080 [pid= rooms= players= rate= variables= digits= seconds= settle= deflate=true data=random|text|repeat joins=]"
         );
         return ExitCode::FAILURE;
     };
@@ -243,6 +281,10 @@ async fn main() -> ExitCode {
     sleep_until(measure.into()).await;
     let start = plan.pid.map(usage);
     sleep(Duration::from_secs(plan.seconds).saturating_sub(Duration::from_millis(200))).await;
+    let mut joined = Vec::new();
+    for _ in 0..plan.joins {
+        joined.push(time_to_join(&plan).await);
+    }
     let finish = plan.pid.map(usage);
     let (open, closed) = (totals.connected.load(Relaxed), totals.closed.load(Relaxed));
     for player in players {
@@ -266,6 +308,10 @@ async fn main() -> ExitCode {
     if let (Some(before), Some(start), Some(finish)) = (before, start, finish) {
         let cpu = (finish.0 - start.0) / (seconds - 0.2) * 100.0;
         print!(" cpu%={cpu:.1} rss_MB={:.1} empty_MB={:.1}", finish.1 as f64 / 1024.0, before.1 as f64 / 1024.0);
+    }
+    if !joined.is_empty() {
+        joined.sort_by(f64::total_cmp);
+        print!(" join_ms p50={:.1} max={:.1}", joined[joined.len() / 2], joined[joined.len() - 1]);
     }
     println!();
     ExitCode::SUCCESS

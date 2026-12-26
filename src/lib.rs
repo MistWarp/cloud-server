@@ -3,6 +3,7 @@ pub mod admin;
 pub mod blocklist;
 pub mod config;
 mod connection;
+pub mod digits;
 pub mod frame;
 pub mod limits;
 pub mod log;
