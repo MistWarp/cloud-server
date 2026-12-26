@@ -1,6 +1,6 @@
 [package]
 name = "cloud-server"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -28,6 +28,7 @@ load = []
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
 flate2 = "1"
+miniz_oxide = "0.9"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 regex = "1"

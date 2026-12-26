@@ -135,21 +135,32 @@ pub fn valid_name(name: &str) -> bool {
 pub fn value(raw: Option<&RawValue>) -> Option<String> {
     let raw = raw?;
     if raw.get().starts_with('"') {
+        let plain = raw.get().trim_matches('"');
+        if raw.get().len() == plain.len() + 2 && valid_value(plain) {
+            return Some(raw.get().to_owned());
+        }
         let text = text(Some(raw)).filter(|text| valid_value(text))?;
         return Some(format!("\"{text}\""));
     }
     number(raw.get())
 }
 
+fn count(bytes: &[u8], wanted: impl Fn(u8) -> bool) -> usize {
+    let in_part = |part: &[u8]| part.iter().fold(0u8, |count, byte| count + u8::from(wanted(*byte)));
+    bytes.chunks(usize::from(u8::MAX)).map(|part| usize::from(in_part(part))).sum()
+}
+
 pub fn valid_value(text: &str) -> bool {
     if text.is_empty() {
         return true;
     }
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    text.len() <= MAX_VALUE
-        && digits.bytes().any(|byte| byte.is_ascii_digit())
-        && digits.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.')
-        && digits.bytes().filter(|byte| *byte == b'.').count() <= 1
+    let number = text.strip_prefix('-').unwrap_or(text).as_bytes();
+    if text.len() > MAX_VALUE {
+        return false;
+    }
+    let digits = count(number, |byte| byte.is_ascii_digit());
+    let dots = count(number, |byte| byte == b'.');
+    digits > 0 && dots <= 1 && digits + dots == number.len()
 }
 
 fn number(raw: &str) -> Option<String> {

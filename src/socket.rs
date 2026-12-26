@@ -4,7 +4,7 @@ use crate::protocol::{INVALID_TEXT, MAX_MESSAGE, PROTOCOL_ERROR, TOO_BIG, TRY_AG
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode, header};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use sha1::{Digest, Sha1};
-use std::io::{ErrorKind, Result as Io};
+use std::io::{ErrorKind, IoSlice, Result as Io};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -19,7 +19,7 @@ const PONG: u8 = 10;
 
 const MAX_FRAGMENTS: usize = 10_000;
 const READ_STEP: usize = 16 * 1024;
-const WRITE_STEP: usize = 16 * 1024;
+const COPIED: usize = 4 * 1024;
 const LINGER: Duration = Duration::from_secs(2);
 const PACKED: &str = "permessage-deflate; server_no_context_takeover; client_no_context_takeover";
 
@@ -119,11 +119,12 @@ fn frame_start(kind: u8, packed: bool, length: usize) -> Vec<u8> {
 }
 
 fn unmask(bytes: &mut [u8], mask: [u8; 4], at: usize) {
-    let mask: [u8; 4] = std::array::from_fn(|index| mask[(at + index) % 4]);
-    let (words, rest) = bytes.as_chunks_mut::<4>();
-    for part in words.iter_mut().map(|word| &mut word[..]).chain([rest]) {
-        part.iter_mut().zip(mask).for_each(|(byte, mask)| *byte ^= mask);
+    let mask: [u8; 16] = std::array::from_fn(|index| mask[(at + index) % 4]);
+    let (blocks, rest) = bytes.as_chunks_mut::<16>();
+    for block in blocks {
+        *block = (u128::from_ne_bytes(*block) ^ u128::from_ne_bytes(mask)).to_ne_bytes();
     }
+    rest.iter_mut().zip(mask).for_each(|(byte, mask)| *byte ^= mask);
 }
 
 fn can_be_received(code: u16) -> bool {
@@ -270,7 +271,7 @@ impl Socket {
 
     pub async fn send(&mut self, frame: &Frame) -> Io<usize> {
         if let Some(packed) = self.packs.then(|| frame.packed()).flatten() {
-            return self.write(TEXT, true, packed.len(), [&packed[..]].into_iter()).await;
+            return self.write(TEXT, true, packed.length(), packed.pieces()).await;
         }
         self.write(TEXT, false, frame.length(), frame.pieces()).await
     }
@@ -294,21 +295,25 @@ impl Socket {
         length: usize,
         pieces: impl Iterator<Item = &'a [u8]>,
     ) -> Io<usize> {
-        let mut out = frame_start(kind, packed, length);
-        let size = out.len() + length;
-        out.reserve_exact(length.min(WRITE_STEP));
-        for mut piece in pieces {
-            while !piece.is_empty() {
-                if out.len() >= WRITE_STEP {
-                    self.stream.write_all(&out).await?;
-                    out.clear();
-                }
-                let (now, later) = piece.split_at(piece.len().min(WRITE_STEP - out.len()));
-                out.extend_from_slice(now);
-                piece = later;
+        let mut start = frame_start(kind, packed, length);
+        let size = start.len() + length;
+        if length <= COPIED {
+            start.reserve_exact(length);
+            pieces.for_each(|piece| start.extend_from_slice(piece));
+            self.stream.write_all(&start).await?;
+            return Ok(size);
+        }
+        let mut slices = vec![IoSlice::new(&start)];
+        for piece in pieces {
+            slices.push(IoSlice::new(piece));
+        }
+        let mut left = &mut slices[..];
+        while !left.is_empty() {
+            match self.stream.write_vectored(left).await? {
+                0 => return Err(ErrorKind::WriteZero.into()),
+                count => IoSlice::advance_slices(&mut left, count),
             }
         }
-        self.stream.write_all(&out).await?;
         Ok(size)
     }
 
@@ -354,6 +359,7 @@ mod tests {
     use super::*;
     use crate::limits::Shares;
     use std::sync::Arc;
+    use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
     async fn pair(limit: usize) -> (Socket, TcpStream, Arc<Shares>) {
@@ -422,6 +428,25 @@ mod tests {
         drop(socket);
         assert_eq!(shares_of_other.used(), 0);
         let _ = shares;
+    }
+
+    #[tokio::test]
+    async fn a_large_message_arrives_whole_at_a_slow_reader() {
+        let (mut socket, mut peer, _) = pair(1 << 20).await;
+        let pieces: Vec<Vec<u8>> = (0..3000usize).map(|at| vec![at as u8; at * 7 % 6001]).collect();
+        let expected = pieces.concat();
+        let length = expected.len();
+        let sender = tokio::spawn(async move {
+            socket.write(BINARY, false, length, pieces.iter().map(|piece| &piece[..])).await.unwrap()
+        });
+        let mut received = Vec::new();
+        while received.len() < length + 10 {
+            peer.read_buf(&mut received).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(sender.await.unwrap(), received.len());
+        assert_eq!(received[..10], frame_start(BINARY, false, length));
+        assert!(received[10..] == expected);
     }
 
     #[test]

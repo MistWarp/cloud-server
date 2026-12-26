@@ -1,7 +1,7 @@
 use crate::blocklist::{Blocks, Kind};
-use crate::frame::Frame;
+use crate::frame::{Frame, Line};
 use crate::limits::{Place, Shares, locked};
-use crate::protocol::{MAX_FRAME_OUT, quoted};
+use crate::protocol::MAX_FRAME_OUT;
 use crate::store::{Values, header};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -63,8 +63,7 @@ impl Client {
 
 pub struct Variable {
     pub name: Arc<str>,
-    line: Arc<str>,
-    prefix: usize,
+    line: Arc<Line>,
     pub sequence: u64,
     pub writer: u64,
     owner: IpAddr,
@@ -72,13 +71,12 @@ pub struct Variable {
 
 impl Variable {
     fn new(name: Arc<str>, value: &str, owner: IpAddr) -> Self {
-        let start = format!("{{\"method\":\"set\",\"name\":{},\"value\":", quoted(&name));
-        let line = [start.as_str(), value, "}"].concat().into();
-        Self { name, prefix: start.len(), line, sequence: 0, writer: 0, owner }
+        let line = Line::new(&name, value);
+        Self { name, line, sequence: 0, writer: 0, owner }
     }
 
     pub fn value(&self) -> &str {
-        &self.line[self.prefix..self.line.len() - 1]
+        self.line.value()
     }
 
     fn size(&self) -> usize {
@@ -233,13 +231,12 @@ impl Room {
     }
 
     pub fn write(&self, client: &Client, name: &str, value: &str) -> (Written, usize) {
+        let mut variable = Variable::new(name.into(), value, client.place.network);
         let mut state = self.state();
         if state.sealed || client.kicked().is_some() {
             return (Written::Ignored, 0);
         }
         let existing = state.index.get(name).copied();
-        let shared_name = existing.map_or_else(|| name.into(), |at| state.variables[at].name.clone());
-        let mut variable = Variable::new(shared_name, value, client.place.network);
         let old = existing.map(|at| &state.variables[at]);
         let bytes = state.bytes + variable.size() - old.map_or(0, Variable::size);
         let growth = bytes.saturating_sub(state.largest);
@@ -268,8 +265,10 @@ impl Room {
         variable.writer = client.id;
         client.wrote.store(state.sequence, Relaxed);
         let mut evicted = 0;
+        let mut replaced = None;
         if let Some(at) = existing {
-            state.variables[at] = variable;
+            variable.name = state.variables[at].name.clone();
+            replaced = Some(std::mem::replace(&mut state.variables[at], variable));
         } else {
             if state.variables.len() >= self.limits.variables {
                 state.drop_oldest(&self.shares);
@@ -282,6 +281,8 @@ impl Room {
         state.unsaved_since.get_or_insert(now);
         state.given_up = false;
         let quiet = std::mem::replace(&mut state.flushing, true);
+        drop(state);
+        drop(replaced);
         (if quiet { Written::Quiet } else { Written::StartFlushing }, evicted)
     }
 
