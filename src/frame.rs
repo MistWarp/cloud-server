@@ -129,10 +129,8 @@ impl Packed {
 fn noise_repeats(lines: &[Arc<Line>]) -> bool {
     let noise: Vec<_> = lines.iter().filter(|line| line.is_noise()).map(|line| line.digits()).collect();
     let share = digits::SAMPLE / noise.len().max(1);
-    noise.len() > 1
-        && digits::repeats_itself(
-            &noise.iter().map(|digits| &digits[..share.min(digits.len())]).collect::<Vec<_>>().concat(),
-        )
+    let middles = noise.iter().map(|digits| &digits[digits.len() / 2..]).map(|half| &half[..share.min(half.len())]);
+    noise.len() > 1 && digits::repeats_itself(&middles.collect::<Vec<_>>().concat())
 }
 
 fn joined(lines: &[Arc<Line>]) -> String {
@@ -278,6 +276,11 @@ mod tests {
         let noise = digits(2_000, false);
         let line = |at: usize| Line::new(&format!("☁ {at}"), &format!("\"{at}{noise}\""));
         assert!(check((0..40).map(line).collect()) < 6_000);
+        let own_start = |at: usize| {
+            let start = &digits(at * 100 + 100, false)[at * 100..];
+            Line::new(&format!("☁ {at}"), &format!("\"{start}{noise}\""))
+        };
+        assert!(check((0..60).map(own_start).collect()) < 20_000);
         let sparse = |at: usize| Line::new(&format!("☁ {at}"), &format!("\"{}\"", "0".repeat(520)));
         assert!(check((0..100).map(sparse).collect()) < 1_500);
     }
