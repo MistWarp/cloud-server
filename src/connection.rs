@@ -230,6 +230,9 @@ impl Connection {
             (Request::Set { name, value }, Some(joined)) => {
                 let (written, evicted) = joined.room.write(&joined.client, &name, &value);
                 self.shared.metrics.evicted.add(evicted);
+                if !matches!(written, Written::Ignored) {
+                    self.shared.metrics.updates.one();
+                }
                 match written {
                     Written::StartFlushing => self.shared.broadcast(joined.room.clone()),
                     Written::Ignored => self.shared.metrics.ignored_values.one(),

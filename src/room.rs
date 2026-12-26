@@ -400,6 +400,10 @@ impl Room {
         (state.unsaved_since.is_none() || state.given_up) && state.left.is_some_and(|left| left.elapsed() >= idle)
     }
 
+    pub fn is_played(&self) -> bool {
+        !self.state().clients.is_empty()
+    }
+
     pub fn last_used(&self) -> SystemTime {
         let state = self.state();
         if state.clients.is_empty() { state.last_used } else { SystemTime::now() }

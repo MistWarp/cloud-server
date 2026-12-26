@@ -1,13 +1,537 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="The server that keeps cloud variables in sync between everyone playing a MistWarp project.">
+<meta name="color-scheme" content="light dark">
 <title>MistWarp cloud variables</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='%23b660be'%3E%3Ccircle cx='9' cy='19' r='7'/%3E%3Ccircle cx='17' cy='13' r='9'/%3E%3Ccircle cx='25' cy='20' r='6'/%3E%3Cpath d='M9 18h16v8H9z'/%3E%3C/g%3E%3C/svg%3E">
 <style>
-:root { color-scheme: light dark; }
-body { font: 1rem/1.5 system-ui, sans-serif; max-width: 36rem; margin: 3rem auto; padding: 0 1rem; }
+:root {
+    color-scheme: light dark;
+    --page: #ffffff;
+    --text: #575e75;
+    --quiet: #6b7288;
+    --band: #a855b0;
+    --link: #9c4aa4;
+    --mark: #b660be;
+    --grid: #e3e6ec;
+    --trouble: #c23b3b;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --page: #111111;
+        --text: #eeeeee;
+        --quiet: #a8a8ad;
+        --band: #8a4391;
+        --link: #d399e5;
+        --mark: #c47acb;
+        --grid: #2c2c2f;
+        --trouble: #ef6a6a;
+    }
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text);
+    font: 16px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-text-size-adjust: 100%;
+}
+h1, h2, p, dl, dd { margin: 0; }
+a { color: var(--link); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; border-radius: 4px; }
+.inside { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+.band { position: relative; overflow: hidden; background: var(--band); color: #ffffff; }
+.band .inside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 32px; align-items: center; min-height: 360px; }
+.band h1 { font-size: clamp(30px, 4.4vw, 44px); line-height: 1.12; letter-spacing: -0.02em; }
+.band p { margin-top: 14px; font-size: 18px; max-width: 30em; }
+.band a { display: inline-block; margin-top: 24px; padding: 11px 18px; border-radius: 12px; background: #ffffff; color: #8a3f92; font-weight: 700; text-decoration: none; }
+.band a:hover { background: #f6eaf8; }
+.band a:focus-visible { outline-color: #ffffff; border-radius: 12px; }
+#rain { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.words { position: relative; padding: 40px 0; }
+#cloud { position: relative; display: block; width: 100%; max-height: 300px; animation: float 7s ease-in-out infinite; }
+#cloud .light { fill: #ffffff; }
+#cloud .middle { fill: #e7edf2; }
+#cloud .shade { fill: #ccd6dd; }
+#cloud .face { fill: #a7b1b7; }
+#cloud .eye { fill: #14161a; transform-box: fill-box; transform-origin: center; transition: transform 0.3s; animation: blink 5s infinite; }
+#cloud .lid { fill: none; stroke: #14161a; stroke-width: 4; stroke-linecap: round; opacity: 0; }
+#cloud .snore { fill: #ffffff; font: 700 20px "Helvetica Neue", Helvetica, Arial, sans-serif; opacity: 0; }
+.asleep #cloud .eye, .lost #cloud .eye { opacity: 0; }
+.asleep #cloud .lid, .lost #cloud .lid { opacity: 1; }
+.asleep #cloud .snore { animation: snore 4.5s ease-in-out infinite; }
+.asleep #cloud .snore + .snore { animation-delay: 1.2s; }
+.lost #cloud { opacity: 0.55; animation: none; }
+@keyframes float { 50% { transform: translateY(-8px); } }
+@keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(0.1); } }
+@keyframes snore { 0% { opacity: 0; transform: translate(0, 10px); } 40% { opacity: 1; } 100% { opacity: 0; transform: translate(14px, -18px); } }
+
+section { padding-top: 48px; }
+.title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
+h2 { font-size: 22px; line-height: 1.3; }
+.quiet { color: var(--quiet); font-size: 14px; }
+.lost #state { color: var(--trouble); font-weight: 600; }
+#numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 32px; margin-top: 24px; }
+#numbers div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+#numbers dd { font-size: 30px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+#numbers dt { color: var(--quiet); font-size: 15px; }
+#numbers .first dd { font-size: 60px; line-height: 1; letter-spacing: -0.03em; }
+#empty { margin-top: 8px; }
+.lost #numbers dd, .lost #charts, .waiting #numbers dd, .waiting #charts { opacity: 0.5; }
+
+#charts { position: relative; margin-top: 20px; touch-action: pan-y; }
+#charts svg { display: block; width: 100%; height: 312px; }
+#charts text { fill: var(--quiet); font-size: 13px; font-variant-numeric: tabular-nums; }
+#charts .name { fill: var(--text); font-size: 15px; font-weight: 600; }
+#charts .grid { stroke: var(--grid); }
+#charts .line { fill: none; stroke: var(--mark); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#charts .fill { fill: var(--mark); opacity: 0.12; }
+#charts .dot { fill: var(--mark); stroke: var(--page); stroke-width: 2; }
+#charts .hair { stroke: var(--quiet); }
+#point { min-height: 1.5em; }
+details { margin-top: 16px; }
+summary { width: fit-content; color: var(--link); cursor: pointer; font-size: 15px; }
+table { margin-top: 12px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 28px 6px 0; border-bottom: 1px solid var(--grid); text-align: right; font-size: 14px; }
+th:first-child { text-align: left; font-weight: 400; }
+thead th, thead th:first-child { font-weight: 600; }
+footer { margin-top: 56px; padding-bottom: 40px; }
+[hidden] { display: none !important; }
+
+@media (max-width: 720px) {
+    .band .inside { grid-template-columns: 1fr; gap: 0; padding-bottom: 24px; }
+    .words { padding: 32px 0 8px; }
+    #cloud { max-width: 300px; margin: 0 auto; }
+    section { padding-top: 36px; }
+    #numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+    #numbers .first, #numbers .last { grid-column: 1 / -1; }
+    #numbers dd { font-size: 26px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #cloud, #cloud .eye, #cloud .snore, .asleep #cloud .snore { animation: none; transition: none; }
+    #cloud .eye { transform: none; }
+    #rain { display: none; }
+    .asleep #cloud .snore { opacity: 1; }
+}
 </style>
+</head>
+<body class="asleep">
+<header class="band">
+<canvas id="rain" aria-hidden="true"></canvas>
+<div class="inside">
+<div class="words">
 <h1>MistWarp cloud variables</h1>
-<p>This server keeps cloud variables in sync for MistWarp projects. There is nothing to see here in a browser.</p>
-<p>It is a Rust port of <a href="https://github.com/TurboWarp/cloud-variables">Droplet</a> by Thomas Weber and TurboWarp, used under the MIT License.</p>
+<p>This server keeps cloud variables in sync between everyone playing a MistWarp project.</p>
+<a href="https://mistwarp.org/">Play on MistWarp</a>
+</div>
+<svg id="cloud" viewBox="0 0 420 270" aria-hidden="true">
+<g class="shade"><circle cx="92" cy="172" r="58"/><circle cx="332" cy="168" r="62"/><circle cx="212" cy="172" r="62"/><rect x="92" y="150" width="240" height="80" rx="40"/></g>
+<g class="middle"><circle cx="150" cy="116" r="66"/><circle cx="278" cy="122" r="62"/><circle cx="96" cy="160" r="50"/><circle cx="330" cy="158" r="52"/><rect x="96" y="120" width="234" height="86" rx="43"/></g>
+<g class="light"><circle cx="212" cy="98" r="68"/><circle cx="140" cy="130" r="46"/><circle cx="288" cy="132" r="46"/><rect x="118" y="104" width="190" height="74" rx="37"/></g>
+<circle class="face" cx="212" cy="122" r="50"/>
+<circle class="eye" cx="192" cy="112" r="8"/><circle class="eye" cx="234" cy="112" r="8"/>
+<path class="lid" d="M184 112q8 7 16 0M226 112q8 7 16 0"/>
+<ellipse class="light" cx="213" cy="138" rx="17" ry="12"/>
+<text class="snore" x="300" y="52">z</text><text class="snore" x="324" y="30">z</text>
+</svg>
+</div>
+</header>
+<main class="inside">
+<section aria-labelledby="now">
+<div class="title"><h2 id="now">Right now</h2><p class="quiet"><span id="state" role="status">Loading</span> <span id="drops" aria-hidden="true" hidden></span></p></div>
+<dl id="numbers">
+<div class="first"><dt data-one="player online">players online</dt><dd id="players">–</dd></div>
+<div><dt data-one="project being played">projects being played</dt><dd id="projects">–</dd></div>
+<div><dt data-one="update a second">updates a second</dt><dd id="rate">–</dd></div>
+<div><dt data-one="project saved">projects saved</dt><dd id="saved">–</dd></div>
+<div><dt data-one="update since the last restart">updates since the last restart</dt><dd id="updates">–</dd></div>
+<div class="last"><dt>running without a restart</dt><dd id="uptime">–</dd></div>
+</dl>
+</section>
+<section aria-labelledby="day">
+<div class="title"><h2 id="day">Last 24 hours</h2><p id="point" class="quiet"></p></div>
+<p id="empty" class="quiet" hidden></p>
+<div id="charts" hidden></div>
+<details id="more" hidden><summary>Show as a table</summary><div id="table"></div></details>
+</section>
+<footer class="quiet">
+<p>This is a Rust port of <a href="https://github.com/TurboWarp/cloud-variables">Droplet</a> by Thomas Weber and TurboWarp, used under the MIT License. <a href="https://github.com/MistWarp/cloud-server">See the code</a>.</p>
+</footer>
+</main>
+<script>
+(() => {
+    'use strict';
+    const ASK_EVERY = 5000;
+    const LONGEST_WAIT = 30000;
+    const MOST_DROPS = 30;
+    const OLD_AFTER = 15000;
+    const SVG = 'http://www.w3.org/2000/svg';
+    const get = id => document.getElementById(id);
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const count = value => value.toLocaleString();
+    const plural = (value, one, many) => `${count(value)} ${value === 1 ? one : many}`;
+    const write = (id, text) => {
+        const element = get(id);
+        if (element.textContent !== text) element.textContent = text;
+    };
+
+    for (const label of document.querySelectorAll('[data-one]')) label.dataset.many = label.textContent;
+    const number = (id, value) => {
+        write(id, count(value));
+        const label = get(id).previousElementSibling;
+        const text = value === 1 ? label.dataset.one : label.dataset.many;
+        if (label.textContent !== text) label.textContent = text;
+    };
+
+    let latest = null;
+    let heardAt = 0;
+    let waiting = false;
+    let failures = 0;
+    let asking = null;
+    let nextAsk = 0;
+    let replay = [];
+    let replaying = 0;
+
+    const lasted = seconds => {
+        const units = [[86400, 'day'], [3600, 'hour'], [60, 'minute']];
+        const at = units.findIndex(([size]) => seconds >= size);
+        if (at === -1) return 'under a minute';
+        const [size, name] = units[at];
+        const whole = Math.floor(seconds / size);
+        const smaller = units[at + 1];
+        const rest = smaller ? Math.floor((seconds % size) / smaller[0]) : 0;
+        const text = plural(whole, name, `${name}s`);
+        return rest ? `${text} ${plural(rest, smaller[1], `${smaller[1]}s`)}` : text;
+    };
+
+    const canvas = get('rain');
+    const pen = canvas.getContext('2d');
+    let drops = [];
+    let drawing = 0;
+    let drawnAt = 0;
+
+    const draw = now => {
+        const passed = Math.min(0.05, (now - drawnAt) / 1000);
+        drawnAt = now;
+        const {clientWidth: width, clientHeight: height} = canvas;
+        const scale = devicePixelRatio || 1;
+        if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
+            canvas.width = Math.round(width * scale);
+            canvas.height = Math.round(height * scale);
+        }
+        pen.setTransform(scale, 0, 0, scale, 0, 0);
+        pen.clearRect(0, 0, width, height);
+        pen.fillStyle = '#ffffff';
+        for (const drop of drops) {
+            drop.wait -= passed;
+            if (drop.wait > 0) continue;
+            drop.speed += 420 * passed;
+            drop.y += drop.speed * passed;
+            pen.beginPath();
+            pen.arc(drop.x, drop.y, drop.size, 0, Math.PI);
+            pen.lineTo(drop.x, drop.y - drop.size * 2.6);
+            pen.closePath();
+            pen.fill();
+        }
+        drops = drops.filter(drop => drop.y < height + 20);
+        drawing = drops.length ? requestAnimationFrame(draw) : 0;
+    };
+
+    const rain = updates => {
+        if (!updates || calm.matches || document.hidden) return;
+        const each = Math.ceil(updates / MOST_DROPS);
+        const cloud = get('cloud').getBoundingClientRect();
+        const band = canvas.getBoundingClientRect();
+        for (let made = 0; made < Math.round(updates / each); made++) {
+            drops.push({
+                x: cloud.left - band.left + cloud.width * (0.2 + Math.random() * 0.6),
+                y: cloud.top - band.top + cloud.height * 0.78,
+                size: 3 + Math.random() * 2,
+                speed: 40,
+                wait: Math.random()
+            });
+        }
+        if (!drawing) {
+            drawnAt = performance.now();
+            drawing = requestAnimationFrame(draw);
+        }
+    };
+
+    const second = () => {
+        if (!latest || failures || waiting) return;
+        const age = Date.now() - heardAt;
+        if (age > OLD_AFTER || age < 0) return outdated();
+        write('uptime', lasted(latest.uptime + age / 1000));
+        if (!replay.length) return;
+        const updates = replay.shift();
+        number('rate', updates);
+        rain(updates);
+        const each = Math.ceil(updates / MOST_DROPS);
+        get('drops').hidden = !updates || calm.matches;
+        if (updates) write('drops', each > 1 ? `Each drop is about ${count(each)} updates.` : 'Each drop is one update.');
+    };
+
+    const add = (parent, name, attributes, text) => {
+        const element = document.createElementNS(SVG, name);
+        for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+        if (text !== undefined) element.textContent = text;
+        parent.append(element);
+        return element;
+    };
+
+    const clock = at => new Date(at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    const moment = at => {
+        const isToday = new Date(at).toDateString() === new Date().toDateString();
+        return isToday ? clock(at) :
+            new Date(at).toLocaleString([], {day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit'});
+    };
+    const nice = most => {
+        const size = 10 ** Math.floor(Math.log10(Math.max(1, most)));
+        return [1, 2, 5, 10].map(step => step * size).find(step => step >= most);
+    };
+
+    let chart = null;
+    let picked = null;
+
+    const describe = at => {
+        const {players, updates} = latest.history;
+        return `${clock(chart.timeOf(at) - chart.step)} to ${clock(chart.timeOf(at))}: ` +
+            `${plural(players[at], 'player', 'players')} at most, ${plural(updates[at], 'update', 'updates')}`;
+    };
+
+    const pick = at => {
+        picked = at;
+        if (!chart) return;
+        const shown = at !== null && at < latest.history.players.length;
+        chart.pointer.setAttribute('visibility', shown ? 'visible' : 'hidden');
+        write('point', shown ? describe(at) : '');
+        const area = get('charts');
+        const reading = shown ? at : latest.history.players.length - 1;
+        area.setAttribute('aria-valuenow', reading);
+        area.setAttribute('aria-valuetext', describe(reading));
+        if (!shown) return;
+        chart.hair.setAttribute('x1', chart.x(at));
+        chart.hair.setAttribute('x2', chart.x(at));
+        chart.panels.forEach(({dot, y, values}) => {
+            dot.setAttribute('cx', chart.x(at));
+            dot.setAttribute('cy', y(values[at]));
+        });
+    };
+
+    const table = (players, updates, timeOf, step) => {
+        const rows = document.createElement('tbody');
+        const perHour = Math.round(3600000 / step);
+        for (let end = players.length; end > 0; end -= perHour) {
+            const start = Math.max(0, end - perHour);
+            const row = document.createElement('tr');
+            const when = document.createElement('th');
+            when.scope = 'row';
+            when.textContent = `${clock(timeOf(start) - step)} to ${clock(timeOf(end - 1))}`;
+            row.append(when);
+            for (const value of [
+                Math.max(...players.slice(start, end)),
+                updates.slice(start, end).reduce((sum, more) => sum + more, 0)
+            ]) {
+                const cell = document.createElement('td');
+                cell.textContent = count(value);
+                row.append(cell);
+            }
+            rows.append(row);
+        }
+        const whole = document.createElement('table');
+        const head = document.createElement('thead');
+        const names = document.createElement('tr');
+        for (const name of ['Time', 'Most players', 'Updates']) {
+            const cell = document.createElement('th');
+            cell.scope = 'col';
+            cell.textContent = name;
+            names.append(cell);
+        }
+        head.append(names);
+        whole.append(head, rows);
+        get('table').replaceChildren(whole);
+    };
+
+    const drawCharts = () => {
+        const {players, updates, minutes, age} = latest.history;
+        const area = get('charts');
+        const some = players.length > 1;
+        const fullDay = players.length * minutes >= 24 * 60;
+        write('day', fullDay ? 'Last 24 hours' : 'Since the last restart');
+        area.hidden = !some;
+        get('more').hidden = !some;
+        get('empty').hidden = some;
+        if (!some) {
+            chart = null;
+            write('empty', 'The chart starts about 10 minutes after a restart, and keeps the last 24 hours.');
+            return;
+        }
+        const step = minutes * 60000;
+        const width = area.clientWidth;
+        const values = JSON.stringify([players, updates]);
+        const ended = heardAt - age * 1000;
+        const isSame = chart && chart.values === values && Math.abs(ended - chart.last) < step / 2;
+        if (isSame && chart.width === width) return;
+        const last = isSame ? chart.last : ended;
+        const timeOf = at => last - (players.length - 1 - at) * step;
+        const labels = 52;
+        const x = at => labels + (at / (players.length - 1)) * (width - labels - 6);
+        const svg = document.createElementNS(SVG, 'svg');
+        svg.setAttribute('viewBox', `0 0 ${width} 312`);
+        svg.setAttribute('aria-hidden', 'true');
+        const panels = [['Players online', players, 0], ['Updates every 5 minutes', updates, 148]].map(([name, values, top]) => {
+            const base = top + 128;
+            const most = Math.max(...values);
+            const limit = nice(most);
+            const y = value => base - (value / limit) * 84;
+            add(svg, 'text', {class: 'name', x: 0, y: top + 18}, name);
+            for (const value of most ? [limit, 0] : [0]) {
+                add(svg, 'line', {class: 'grid', x1: labels, x2: width, y1: y(value), y2: y(value)});
+                const shown = value < 10000 ? count(value) :
+                    value.toLocaleString([], {notation: 'compact', maximumFractionDigits: 1});
+                add(svg, 'text', {x: labels - 10, y: y(value) + 4, 'text-anchor': 'end'}, shown);
+            }
+            const line = values.map((value, at) => `${at ? 'L' : 'M'}${x(at).toFixed(1)} ${y(value).toFixed(1)}`).join('');
+            add(svg, 'path', {class: 'fill', d: `${line}L${x(values.length - 1)} ${base}L${labels} ${base}Z`});
+            add(svg, 'path', {class: 'line', d: line});
+            return {values, y};
+        });
+        const marks = width < 560 ? [0, 1] : [0, 1 / 3, 2 / 3, 1];
+        for (const part of marks) {
+            const at = Math.round(part * (players.length - 1));
+            const anchor = part === 0 ? 'start' : part === 1 ? 'end' : 'middle';
+            add(svg, 'text', {x: x(at), y: 304, 'text-anchor': anchor}, clock(timeOf(at)));
+        }
+        const pointer = add(svg, 'g', {visibility: 'hidden'});
+        const hair = add(pointer, 'line', {class: 'hair', y1: 36, y2: 276});
+        for (const panel of panels) panel.dot = add(pointer, 'circle', {class: 'dot', r: 5});
+        area.replaceChildren(svg);
+        area.setAttribute('aria-valuemax', players.length - 1);
+        chart = {values, last, x, step, timeOf, panels, pointer, hair, labels, width};
+        pick(picked);
+        if (!isSame) table(players, updates, timeOf, step);
+    };
+
+    const show = () => {
+        number('players', latest.players);
+        number('projects', latest.projects);
+        number('saved', latest.saved || 0);
+        number('updates', latest.updates);
+        write('uptime', lasted(latest.uptime));
+        document.body.className = latest.players || replay.some(Boolean) ? '' : 'asleep';
+        write('state', latest.players ? 'Live.' : 'Live. Nobody is playing right now.');
+        drawCharts();
+    };
+
+    const heard = answer => {
+        const counted = answer.seconds.counted;
+        const before = latest && counted >= latest.seconds.counted ? latest.seconds.counted : counted - 1;
+        const fresh = Math.min(counted - before, Math.round(ASK_EVERY / 1000));
+        replay = fresh > 0 ? answer.seconds.updates.slice(-fresh) : [];
+        latest = answer;
+        heardAt = Date.now();
+        failures = 0;
+        waiting = false;
+        show();
+        if (!answer.seconds.updates.length) number('rate', 0);
+        if (calm.matches && replay.length) number('rate', replay[replay.length - 1]);
+    };
+
+    const outdated = () => {
+        waiting = true;
+        replay = [];
+        document.body.className = 'waiting';
+        get('drops').hidden = true;
+        write('state', `Updating. These numbers are from ${moment(heardAt)}.`);
+    };
+
+    const lost = () => {
+        failures += 1;
+        replay = [];
+        document.body.className = 'lost';
+        get('drops').hidden = true;
+        write('state', latest ?
+            `Can't reach the server. These numbers are from ${moment(heardAt)}. Trying again.` :
+            "Can't reach the server. Trying again.");
+    };
+
+    const later = wait => {
+        clearTimeout(nextAsk);
+        nextAsk = document.hidden ? 0 : setTimeout(ask, wait);
+    };
+
+    async function ask () {
+        if (asking) return;
+        asking = new AbortController();
+        const giveUp = setTimeout(() => asking.abort(), 8000);
+        try {
+            const answer = await fetch('/api/activity', {signal: asking.signal, credentials: 'omit'});
+            if (!answer.ok) throw new Error('refused');
+            heard(await answer.json());
+        } catch {
+            if (!document.hidden) lost();
+        } finally {
+            clearTimeout(giveUp);
+            asking = null;
+            later(failures ? Math.min(LONGEST_WAIT, ASK_EVERY * 2 ** (failures - 1)) : ASK_EVERY);
+        }
+    }
+
+    const start = () => {
+        clearInterval(replaying);
+        replaying = setInterval(second, 1000);
+        later(0);
+    };
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            if (latest && !failures && Date.now() - heardAt > ASK_EVERY * 2) outdated();
+            return start();
+        }
+        clearInterval(replaying);
+        clearTimeout(nextAsk);
+        drops = [];
+        replay = [];
+    });
+
+    const area = get('charts');
+    for (const [name, value] of Object.entries({
+        tabindex: 0, role: 'slider', 'aria-label': 'Players and updates over time', 'aria-valuemin': 0
+    })) area.setAttribute(name, value);
+    const pointAt = event => {
+        if (!chart) return;
+        const total = latest.history.players.length - 1;
+        const across = event.clientX - area.getBoundingClientRect().left - chart.labels;
+        pick(Math.max(0, Math.min(total, Math.round(across / (chart.width - chart.labels - 6) * total))));
+    };
+    area.addEventListener('pointermove', pointAt);
+    area.addEventListener('pointerdown', pointAt);
+    area.addEventListener('pointerleave', event => {
+        if (event.pointerType === 'mouse') pick(null);
+    });
+    area.addEventListener('blur', () => pick(null));
+    area.addEventListener('keydown', event => {
+        if (!chart) return;
+        const total = latest.history.players.length - 1;
+        const from = picked === null ? total : picked;
+        const moves = {ArrowLeft: from - 1, ArrowDown: from - 1, ArrowRight: from + 1, ArrowUp: from + 1,
+            PageDown: from - 12, PageUp: from + 12, Home: 0, End: total};
+        if (!(event.key in moves)) return;
+        event.preventDefault();
+        pick(Math.max(0, Math.min(total, moves[event.key])));
+    });
+    let resized = 0;
+    addEventListener('resize', () => {
+        cancelAnimationFrame(resized);
+        resized = requestAnimationFrame(() => latest && drawCharts());
+    });
+
+    start();
+})();
+</script>
+</body>
 </html>

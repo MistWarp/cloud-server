@@ -1,3 +1,4 @@
+use crate::activity::Activity;
 use crate::blocklist::{BlockError, Blocklist, Kind};
 use crate::config::Config;
 use crate::limits::{Addresses, Shares, Uplink, locked, rest};
@@ -44,6 +45,10 @@ impl Rooms {
         locked(&self.cells).values().filter_map(|cell| cell.get().cloned()).collect()
     }
 
+    pub fn played(&self) -> usize {
+        self.all().iter().filter(|room| room.is_played()).count()
+    }
+
     pub fn get(&self, id: &str) -> Option<Arc<Room>> {
         locked(&self.cells).get(id).and_then(|cell| cell.get().cloned())
     }
@@ -57,6 +62,7 @@ pub struct Shared {
     pub config: Config,
     pub log: Log,
     pub metrics: Metrics,
+    pub activity: Activity,
     pub blocklist: Option<Blocklist>,
     pub store: Option<Store>,
     pub rooms: Rooms,
@@ -123,6 +129,7 @@ impl Server {
         let shared = Arc::new(Shared {
             log,
             metrics: Metrics::default(),
+            activity: Activity::default(),
             blocklist,
             store,
             rooms: Rooms::default(),
@@ -234,6 +241,7 @@ async fn pace(shared: Arc<Shared>) {
         }
         shared.uplink.adjust(last.elapsed());
         last = Instant::now();
+        shared.activity.note(shared.metrics.clients.get(), shared.metrics.updates.get());
     }
 }
 
