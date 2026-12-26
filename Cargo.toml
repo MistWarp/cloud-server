@@ -1,0 +1,48 @@
+[package]
+name = "cloud-server"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+repository = "https://github.com/MistWarp/cloud-server"
+description = "Cloud variable server for MistWarp, a Rust port of TurboWarp's Droplet"
+default-run = "cloud-server"
+
+[lib]
+name = "cloud_server"
+
+[[bin]]
+name = "cloud-server"
+path = "src/main.rs"
+
+[[bin]]
+name = "cloud-load"
+path = "src/load.rs"
+required-features = ["load"]
+
+[features]
+load = []
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.22"
+flate2 = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha1 = "0.10"
+sha2 = "0.10"
+time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower-service = "0.3"
+
+[dev-dependencies]
+futures-util = "0.3"
+tokio-tungstenite = "0.28"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

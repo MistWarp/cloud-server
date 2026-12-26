@@ -1,0 +1,13 @@
+0 {"method":"handshake","user":"player","project_id":"recorded"}\n
+1 {"method":"handshake","user":"player","project_id":"recorded"}\n
+0 {"method":"set","user":"player","project_id":"recorded","name":"☁ score","value":1}\n
+1 {"method":"set","user":"player","project_id":"recorded","name":"☁ score","value":2}\n
+0 {"method":"set","user":"player","project_id":"recorded","name":"☁ score","value":3}\n
+0 {"method":"set","user":"player","project_id":"recorded","name":"☁ score","value":62}\n
+1 {"method":"handshake","user":"player","project_id":"recorded"}\n
+0 {"method":"handshake","user":"player","project_id":"recorded"}\n
+1 {"method":"set","user":"player","project_id":"recorded","name":"☁ score","value":63}\n
+1 {"method":"handshake","user":"player","project_id":"recorded"}\n
+0 {"method":"handshake","user":"player","project_id":"recorded"}\n
+2 {"method":"handshake","user":"player","project_id":"recorded"}\n
+1 {"method":"set","user":"player","project_id":"recorded","name":"☁ score","value":124}\n
